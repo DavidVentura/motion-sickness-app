@@ -3,7 +3,6 @@
 
 package dev.davidv.motionsickness.motion
 
-import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -39,16 +38,45 @@ data class MotionVector(
     companion object { val ZERO = MotionVector(0f, 0f, 0f, 0f, 0f, 0f) }
 }
 
+enum class MotionSensorKind { LinearAcceleration, GameRotationVector, Gyroscope }
+
+class MotionSensors(
+    val linearAccel: Sensor,
+    // Game rotation vector (gyro + accel, no magnetometer): every quantity we derive depends only
+    // on the gravity direction, never on compass heading, so the magnetometer adds nothing but a
+    // hardware requirement and in-car magnetic noise.
+    val rotation: Sensor,
+    val gyroscope: Sensor,
+)
+
+sealed interface SensorLookup {
+    data class Available(val sensors: MotionSensors) : SensorLookup
+    data class Missing(val kinds: List<MotionSensorKind>) : SensorLookup
+}
+
+fun findMotionSensors(sensorManager: SensorManager): SensorLookup {
+    val linearAccel = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    val rotation = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+    val gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    if (linearAccel != null && rotation != null && gyroscope != null) {
+        return SensorLookup.Available(MotionSensors(linearAccel, rotation, gyroscope))
+    }
+    val missing = listOfNotNull(
+        MotionSensorKind.LinearAcceleration.takeIf { linearAccel == null },
+        MotionSensorKind.GameRotationVector.takeIf { rotation == null },
+        MotionSensorKind.Gyroscope.takeIf { gyroscope == null },
+    )
+    return SensorLookup.Missing(missing)
+}
+
 /**
  * Fuses linear-acceleration, rotation-vector, and gyroscope data into the inputs the renderer
  * needs to make the dot field feel like a fixed world you're moving and rotating through.
  */
-class MotionEstimator(context: Context) {
-
-    private val sensorManager = context.getSystemService(SensorManager::class.java)
-    private val linearAccel = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-    private val rotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-    private val gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+class MotionEstimator(
+    private val sensorManager: SensorManager,
+    private val sensors: MotionSensors,
+) {
 
     private val _motion = MutableStateFlow(MotionVector.ZERO)
     val motion: StateFlow<MotionVector> = _motion.asStateFlow()
@@ -78,7 +106,7 @@ class MotionEstimator(context: Context) {
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             when (event.sensor.type) {
-                Sensor.TYPE_ROTATION_VECTOR -> {
+                Sensor.TYPE_GAME_ROTATION_VECTOR -> {
                     SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                     hasRotation = true
                 }
@@ -190,9 +218,9 @@ class MotionEstimator(context: Context) {
     }
 
     fun start() {
-        sensorManager.registerListener(listener, linearAccel, SensorManager.SENSOR_DELAY_GAME)
-        sensorManager.registerListener(listener, rotationVector, SensorManager.SENSOR_DELAY_GAME)
-        sensorManager.registerListener(listener, gyroscope, SensorManager.SENSOR_DELAY_GAME)
+        sensorManager.registerListener(listener, sensors.linearAccel, SensorManager.SENSOR_DELAY_GAME)
+        sensorManager.registerListener(listener, sensors.rotation, SensorManager.SENSOR_DELAY_GAME)
+        sensorManager.registerListener(listener, sensors.gyroscope, SensorManager.SENSOR_DELAY_GAME)
     }
 
     fun stop() {

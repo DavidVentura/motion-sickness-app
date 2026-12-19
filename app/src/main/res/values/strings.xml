@@ -13,4 +13,5 @@
     <string name="main_grant_overlay">Grant draw-over-apps permission</string>
     <string name="main_start">Start cues</string>
     <string name="main_stop">Stop cues</string>
+    <string name="main_missing_sensors">This device lacks sensors required for motion cues: %1$s</string>
 </resources>

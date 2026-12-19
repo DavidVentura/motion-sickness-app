@@ -6,6 +6,7 @@ package dev.davidv.motionsickness.ui.main
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -39,6 +40,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation3.runtime.NavKey
 import dev.davidv.motionsickness.R
 import dev.davidv.motionsickness.motion.MotionCuesService
+import dev.davidv.motionsickness.motion.MotionSensorKind
+import dev.davidv.motionsickness.motion.SensorLookup
+import dev.davidv.motionsickness.motion.findMotionSensors
 import dev.davidv.motionsickness.theme.MyApplicationTheme
 
 @Composable
@@ -52,6 +56,7 @@ fun MainScreen(
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var notifGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
     val cuesRunning by MotionCuesService.isRunning.collectAsStateWithLifecycle()
+    val sensorLookup = remember { findMotionSensors(context.getSystemService(SensorManager::class.java)) }
 
     // Permissions can change while we're backgrounded (user toggled them in Settings).
     // Re-query on resume so the UI stays honest.
@@ -82,6 +87,14 @@ fun MainScreen(
 
         Spacer(Modifier.height(8.dp))
 
+        if (sensorLookup is SensorLookup.Missing) {
+            Text(
+                stringResource(R.string.main_missing_sensors, sensorLookup.kinds.joinToString { sensorName(it) }),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
         if (!overlayGranted) {
             Button(
                 onClick = {
@@ -108,7 +121,7 @@ fun MainScreen(
         if (!cuesRunning) {
             Button(
                 onClick = { MotionCuesService.start(context) },
-                enabled = overlayGranted,
+                enabled = overlayGranted && sensorLookup is SensorLookup.Available,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.main_start)) }
         } else {
@@ -118,6 +131,12 @@ fun MainScreen(
             ) { Text(stringResource(R.string.main_stop)) }
         }
     }
+}
+
+private fun sensorName(kind: MotionSensorKind): String = when (kind) {
+    MotionSensorKind.LinearAcceleration -> "linear acceleration"
+    MotionSensorKind.GameRotationVector -> "game rotation vector"
+    MotionSensorKind.Gyroscope -> "gyroscope"
 }
 
 private fun hasNotificationPermission(context: android.content.Context): Boolean {

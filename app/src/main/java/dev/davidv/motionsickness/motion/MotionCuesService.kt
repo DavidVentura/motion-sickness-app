@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -39,7 +40,8 @@ class MotionCuesService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var overlayView: CueOverlayView? = null
-    private lateinit var motionEstimator: MotionEstimator
+    private lateinit var sensorManager: SensorManager
+    private var motionEstimator: MotionEstimator? = null
 
     private val scope = CoroutineScope(Dispatchers.Main)
     private var collectJob: Job? = null
@@ -49,7 +51,7 @@ class MotionCuesService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WindowManager::class.java)
-        motionEstimator = MotionEstimator(this)
+        sensorManager = getSystemService(SensorManager::class.java)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -63,12 +65,21 @@ class MotionCuesService : Service() {
             return START_NOT_STICKY
         }
 
+        val sensors = when (val lookup = findMotionSensors(sensorManager)) {
+            is SensorLookup.Available -> lookup.sensors
+            is SensorLookup.Missing -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+
         startForegroundWithNotification()
         attachOverlay()
-        motionEstimator.start()
+        val estimator = motionEstimator ?: MotionEstimator(sensorManager, sensors).also { motionEstimator = it }
+        estimator.start()
         collectJob?.cancel()
         collectJob = scope.launch {
-            motionEstimator.motion.collectLatest { overlayView?.setMotion(it) }
+            estimator.motion.collectLatest { overlayView?.setMotion(it) }
         }
         _isRunning.value = true
         return START_STICKY
@@ -111,7 +122,7 @@ class MotionCuesService : Service() {
     private fun stopSelfCleanly() {
         collectJob?.cancel()
         collectJob = null
-        motionEstimator.stop()
+        motionEstimator?.stop()
         detachOverlay()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -120,7 +131,7 @@ class MotionCuesService : Service() {
     override fun onDestroy() {
         _isRunning.value = false
         scope.cancel()
-        motionEstimator.stop()
+        motionEstimator?.stop()
         detachOverlay()
         super.onDestroy()
     }
