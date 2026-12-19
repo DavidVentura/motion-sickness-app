@@ -11,13 +11,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
-import android.view.Gravity
-import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import dev.davidv.motionsickness.MainActivity
 import dev.davidv.motionsickness.MotionApp
@@ -37,28 +34,41 @@ import kotlinx.coroutines.launch
  * service because we need the overlay and sensor stream to survive when the launcher activity
  * is no longer in the foreground (the whole point is to draw *over* other apps).
  */
+enum class CuesState { Stopped, Running, Paused }
+
 class MotionCuesService : Service() {
 
-    private lateinit var windowManager: WindowManager
-    private var overlayView: CueOverlayView? = null
+    private lateinit var overlay: CueOverlay
     private lateinit var sensorManager: SensorManager
     private var motionEstimator: MotionEstimator? = null
 
     private val scope = CoroutineScope(Dispatchers.Main)
-    private var collectJob: Job? = null
+    private var motionJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WindowManager::class.java)
+        overlay = CueOverlay(this)
         sensorManager = getSystemService(SensorManager::class.java)
+        scope.launch {
+            (application as MotionApp).settings.settings.collect {
+                overlay.setDotColor(it.dotColor)
+                overlay.setMode(it.mode)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelfCleanly()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelfCleanly()
+                return START_NOT_STICKY
+            }
+            ACTION_PAUSE -> {
+                pause()
+                return START_STICKY
+            }
         }
 
         if (!Settings.canDrawOverlays(this)) {
@@ -74,72 +84,53 @@ class MotionCuesService : Service() {
             }
         }
 
-        startForegroundWithNotification()
-        attachOverlay()
+        startForeground(CuesState.Running)
         val estimator = motionEstimator ?: MotionEstimator(sensorManager, sensors).also { motionEstimator = it }
         estimator.start()
-        val view = overlayView ?: error("overlay not attached")
-        collectJob?.cancel()
-        collectJob = scope.launch {
-            launch { estimator.motion.collectLatest { view.setMotion(it) } }
-            launch { (application as MotionApp).settings.settings.collect { view.dotColor = it.dotColor } }
-        }
-        _isRunning.value = true
+        overlay.show()
+        motionJob?.cancel()
+        motionJob = scope.launch { estimator.motion.collectLatest { overlay.setMotion(it) } }
+        _state.value = CuesState.Running
         return START_STICKY
     }
 
-    private fun attachOverlay() {
-        if (overlayView != null) return
-        val view = CueOverlayView(this)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_FULLSCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            // Android 12+ (API 31) only tags touches as "obscured" — which security-sensitive
-            // views reject — if the overlay window's alpha is above ~0.8. Setting it just below
-            // that threshold lets taps fall through to apps below. The slight dimming is barely
-            // noticeable in practice.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                alpha = 0.79f
-            }
-        }
-        windowManager.addView(view, params)
-        overlayView = view
-    }
-
-    private fun detachOverlay() {
-        overlayView?.let {
-            runCatching { windowManager.removeView(it) }
-            overlayView = null
-        }
+    private fun pause() {
+        if (_state.value != CuesState.Running) return
+        motionJob?.cancel()
+        motionJob = null
+        motionEstimator?.stop()
+        overlay.hide()
+        _state.value = CuesState.Paused
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(CuesState.Paused))
     }
 
     private fun stopSelfCleanly() {
-        collectJob?.cancel()
-        collectJob = null
+        motionJob?.cancel()
+        motionJob = null
         motionEstimator?.stop()
-        detachOverlay()
+        overlay.hide()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        _isRunning.value = false
+        _state.value = CuesState.Stopped
         scope.cancel()
         motionEstimator?.stop()
-        detachOverlay()
+        overlay.hide()
         super.onDestroy()
     }
 
-    private fun startForegroundWithNotification() {
+    private fun startForeground(state: CuesState) {
+        val notif = buildNotification(state)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notif)
+        }
+    }
+
+    private fun buildNotification(state: CuesState): Notification {
         val channelId = "motion_cues"
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(channelId) == null) {
@@ -161,33 +152,51 @@ class MotionCuesService : Service() {
             Intent(this, MotionCuesService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notif: Notification = NotificationCompat.Builder(this, channelId)
+        val (toggleAction, toggleLabel, text) = when (state) {
+            CuesState.Paused -> Triple(
+                ACTION_RESUME,
+                R.string.motion_cues_notification_resume,
+                R.string.motion_cues_notification_text_paused,
+            )
+            CuesState.Running, CuesState.Stopped -> Triple(
+                ACTION_PAUSE,
+                R.string.motion_cues_notification_pause,
+                R.string.motion_cues_notification_text,
+            )
+        }
+        val togglePi = PendingIntent.getService(
+            this, 2,
+            Intent(this, MotionCuesService::class.java).setAction(toggleAction),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle(getString(R.string.motion_cues_notification_title))
-            .setContentText(getString(R.string.motion_cues_notification_text))
+            .setContentText(getString(text))
             .setContentIntent(openAppPi)
+            .addAction(0, getString(toggleLabel), togglePi)
             .addAction(0, getString(R.string.motion_cues_notification_stop), stopPi)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notif)
-        }
     }
 
     companion object {
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "dev.davidv.motionsickness.ACTION_STOP"
+        const val ACTION_PAUSE = "dev.davidv.motionsickness.ACTION_PAUSE"
+        const val ACTION_RESUME = "dev.davidv.motionsickness.ACTION_RESUME"
 
-        private val _isRunning = MutableStateFlow(false)
-        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+        private val _state = MutableStateFlow(CuesState.Stopped)
+        val state: StateFlow<CuesState> = _state.asStateFlow()
 
         fun start(context: Context) {
             val intent = Intent(context, MotionCuesService::class.java)
             context.startForegroundService(intent)
+        }
+
+        fun pause(context: Context) {
+            context.startService(Intent(context, MotionCuesService::class.java).setAction(ACTION_PAUSE))
         }
 
         fun stop(context: Context) {

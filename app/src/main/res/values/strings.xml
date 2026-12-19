@@ -7,16 +7,26 @@
     <string name="motion_cues_notification_title">Motion cues active</string>
     <string name="motion_cues_notification_text">Drawing motion dots over other apps</string>
     <string name="motion_cues_notification_stop">Stop</string>
+    <string name="motion_cues_notification_pause">Pause</string>
+    <string name="motion_cues_notification_resume">Resume</string>
+    <string name="motion_cues_notification_text_paused">Paused. Tap Resume to show the dots again</string>
 
     <string name="main_title">Vehicle motion cues</string>
     <string name="main_subtitle">Reduces motion sickness by showing dots that drift with the car\'s motion.</string>
     <string name="main_grant_overlay">Grant draw-over-apps permission</string>
     <string name="main_start">Start cues</string>
     <string name="main_stop">Stop cues</string>
+    <string name="main_pause">Pause</string>
+    <string name="main_resume">Resume</string>
     <string name="main_missing_sensors">This device lacks sensors required for motion cues: %1$s</string>
 
     <string name="settings_dot_color">Dot color</string>
     <string name="dot_color_white">White</string>
     <string name="dot_color_black">Black</string>
     <string name="dot_color_both">Both</string>
+    <string name="settings_mode">Placement</string>
+    <string name="mode_focus">Focus</string>
+    <string name="mode_edges">Edges</string>
+    <string name="mode_uniform">Full</string>
+    <string name="mode_edges_hint">Edges leaves the middle of the screen uncovered, so apps that reject touches under overlays work there.</string>
 </resources>

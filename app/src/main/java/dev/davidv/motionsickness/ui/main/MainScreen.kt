@@ -14,12 +14,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -42,10 +44,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation3.runtime.NavKey
 import dev.davidv.motionsickness.R
+import dev.davidv.motionsickness.motion.CuesState
 import dev.davidv.motionsickness.motion.MotionCuesService
 import dev.davidv.motionsickness.motion.MotionSensorKind
 import dev.davidv.motionsickness.motion.SensorLookup
 import dev.davidv.motionsickness.motion.findMotionSensors
+import dev.davidv.motionsickness.settings.CueMode
 import dev.davidv.motionsickness.settings.CueSettings
 import dev.davidv.motionsickness.settings.DotColor
 import dev.davidv.motionsickness.theme.MyApplicationTheme
@@ -71,7 +75,7 @@ private fun MainScreenContent(
 
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var notifGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
-    val cuesRunning by MotionCuesService.isRunning.collectAsStateWithLifecycle()
+    val cuesState by MotionCuesService.state.collectAsStateWithLifecycle()
     val sensorLookup = remember { findMotionSensors(context.getSystemService(SensorManager::class.java)) }
 
     // Permissions can change while we're backgrounded (user toggled them in Settings).
@@ -134,17 +138,31 @@ private fun MainScreenContent(
 
         Spacer(Modifier.height(8.dp))
 
-        if (!cuesRunning) {
-            Button(
+        when (cuesState) {
+            CuesState.Stopped -> Button(
                 onClick = { MotionCuesService.start(context) },
                 enabled = overlayGranted && sensorLookup is SensorLookup.Available,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.main_start)) }
-        } else {
-            Button(
-                onClick = { MotionCuesService.stop(context) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.main_stop)) }
+            CuesState.Running, CuesState.Paused -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (cuesState == CuesState.Running) {
+                        OutlinedButton(
+                            onClick = { MotionCuesService.pause(context) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(R.string.main_pause)) }
+                    } else {
+                        OutlinedButton(
+                            onClick = { MotionCuesService.start(context) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(R.string.main_resume)) }
+                    }
+                    Button(
+                        onClick = { MotionCuesService.stop(context) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(R.string.main_stop)) }
+                }
+            }
         }
 
         if (settings != null) {
@@ -156,6 +174,15 @@ private fun MainScreenContent(
                 label = { stringResource(dotColorLabel(it)) },
                 onSelect = { color -> onUpdateSettings { it.copy(dotColor = color) } },
             )
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.settings_mode), style = MaterialTheme.typography.titleSmall)
+            ChoiceRow(
+                options = listOf(CueMode.Focus, CueMode.Edges, CueMode.Uniform),
+                selected = settings.mode,
+                label = { stringResource(modeLabel(it)) },
+                onSelect = { mode -> onUpdateSettings { it.copy(mode = mode) } },
+            )
+            Text(stringResource(R.string.mode_edges_hint), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -176,6 +203,12 @@ private fun <T> ChoiceRow(
             ) { Text(label(option)) }
         }
     }
+}
+
+private fun modeLabel(mode: CueMode): Int = when (mode) {
+    CueMode.Focus -> R.string.mode_focus
+    CueMode.Edges -> R.string.mode_edges
+    CueMode.Uniform -> R.string.mode_uniform
 }
 
 private fun dotColorLabel(color: DotColor): Int = when (color) {
