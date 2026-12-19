@@ -29,4 +29,7 @@
     <string name="mode_edges">Edges</string>
     <string name="mode_uniform">Full</string>
     <string name="mode_edges_hint">Edges leaves the middle of the screen uncovered, so apps that reject touches under overlays work there.</string>
+
+    <string name="tile_label">Motion cues</string>
+    <string name="tile_paused">Paused</string>
 </resources>
