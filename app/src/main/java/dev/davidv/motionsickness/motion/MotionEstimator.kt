@@ -248,9 +248,9 @@ class MotionEstimator(
     }
 
     fun start() {
-        sensorManager.registerListener(listener, sensors.linearAccel, SensorManager.SENSOR_DELAY_GAME)
-        sensorManager.registerListener(listener, sensors.rotation, SensorManager.SENSOR_DELAY_GAME)
-        sensorManager.registerListener(listener, sensors.gyroscope, SensorManager.SENSOR_DELAY_GAME)
+        sensorManager.registerListener(listener, sensors.linearAccel, SAMPLING_PERIOD_US)
+        sensorManager.registerListener(listener, sensors.rotation, SAMPLING_PERIOD_US)
+        sensorManager.registerListener(listener, sensors.gyroscope, SAMPLING_PERIOD_US)
     }
 
     fun stop() {
@@ -271,6 +271,11 @@ class MotionEstimator(
     }
 
     companion object {
+        // The renderer integrates the latest rate every frame. At SENSOR_DELAY_GAME (~50 Hz) that
+        // rate only changes every 2-3 frames on a 120 Hz display, so dot speed visibly stutters.
+        // 200 Hz keeps the input ahead of any current display rate.
+        private const val SAMPLING_PERIOD_US = 5_000
+
         private const val ACCEL_TIME_CONSTANT_SEC = 0.08f
         private const val GYRO_TIME_CONSTANT_SEC = 0.03f
 
