@@ -10,6 +10,8 @@ import android.hardware.SensorManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import android.view.Surface
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
@@ -36,6 +38,34 @@ data class MotionVector(
     val pitchRateRps: Float,
 ) {
     companion object { val ZERO = MotionVector(0f, 0f, 0f, 0f, 0f, 0f) }
+
+    /**
+     * Re-expresses the in-plane device-frame quantities in the frame of a display whose content
+     * is rotated by [rotation]. Yaw and pitch rates are world-referenced and unaffected.
+     */
+    fun inDisplayFrame(rotation: DisplayRotation): MotionVector {
+        val (dx, dy) = when (rotation) {
+            DisplayRotation.R0 -> x to y
+            DisplayRotation.R90 -> -y to x
+            DisplayRotation.R180 -> -x to -y
+            DisplayRotation.R270 -> y to -x
+        }
+        return copy(x = dx, y = dy, rollRadians = rollRadians - rotation.quarterTurns * (PI.toFloat() / 2f))
+    }
+}
+
+enum class DisplayRotation(val quarterTurns: Int) {
+    R0(0), R90(1), R180(2), R270(3);
+
+    companion object {
+        fun fromSurfaceRotation(surfaceRotation: Int): DisplayRotation = when (surfaceRotation) {
+            Surface.ROTATION_0 -> R0
+            Surface.ROTATION_90 -> R90
+            Surface.ROTATION_180 -> R180
+            Surface.ROTATION_270 -> R270
+            else -> error("Unknown surface rotation $surfaceRotation")
+        }
+    }
 }
 
 enum class MotionSensorKind { LinearAcceleration, GameRotationVector, Gyroscope }

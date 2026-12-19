@@ -41,12 +41,10 @@ enum class CueMode { Uniform, Focus }
  */
 class CueOverlayView(context: Context) : View(context) {
 
-    @Volatile private var motionX = 0f
-    @Volatile private var motionY = 0f
-    @Volatile private var motionOutOfPlane = 0f
-    @Volatile private var rollRadians = 0f
-    @Volatile private var yawRateRps = 0f
-    @Volatile private var pitchRateRps = 0f
+    @Volatile private var deviceMotion = MotionVector.ZERO
+    // The overlay rotates with the display, so the device-frame motion has to be re-expressed in
+    // the display's frame each frame (180° flips don't change the view size, so no resize hook).
+    private var frameMotion = MotionVector.ZERO
 
     private val pixelDensity = context.resources.displayMetrics.density
 
@@ -81,12 +79,7 @@ class CueOverlayView(context: Context) : View(context) {
     }
 
     fun setMotion(m: MotionVector) {
-        motionX = m.x
-        motionY = m.y
-        motionOutOfPlane = m.outOfPlane
-        rollRadians = m.rollRadians
-        yawRateRps = m.yawRateRps
-        pitchRateRps = m.pitchRateRps
+        deviceMotion = m
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -117,6 +110,7 @@ class CueOverlayView(context: Context) : View(context) {
             val dt = if (lastFrameNs == 0L) 1f / 60f
                      else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.1f)
             lastFrameNs = frameTimeNanos
+            frameMotion = deviceMotion.inDisplayFrame(DisplayRotation.fromSurfaceRotation(display.rotation))
             step(dt)
             updateSizeEnvelope(dt)
             invalidate()
@@ -126,8 +120,8 @@ class CueOverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val sizeBoost = (1f + sizeEnvelope).coerceIn(1f, SIZE_BOOST_MAX)
-        val cosR = cos(rollRadians)
-        val sinR = sin(rollRadians)
+        val cosR = cos(frameMotion.rollRadians)
+        val sinR = sin(frameMotion.rollRadians)
         val ext = GRID_EXTENT
         val span = 2f * ext
 
@@ -160,10 +154,11 @@ class CueOverlayView(context: Context) : View(context) {
     }
 
     private fun step(dt: Float) {
-        val cosR = cos(rollRadians)
-        val sinR = sin(rollRadians)
-        val driveLx = motionX * cosR - motionY * sinR
-        val driveLy = motionX * sinR + motionY * cosR
+        val m = frameMotion
+        val cosR = cos(m.rollRadians)
+        val sinR = sin(m.rollRadians)
+        val driveLx = m.x * cosR - m.y * sinR
+        val driveLy = m.x * sinR + m.y * cosR
 
         gridVx += (-driveLx * DRIVE_GAIN) * dt
         gridVy += (-driveLy * DRIVE_GAIN) * dt
@@ -175,8 +170,8 @@ class CueOverlayView(context: Context) : View(context) {
 
         // Rotation scrolls the grid directly — sustained rotation → sustained flow,
         // stop rotating → flow stops.
-        gridOx += yawRateRps * YAW_GAIN * dt
-        gridOy += pitchRateRps * PITCH_GAIN * dt
+        gridOx += m.yawRateRps * YAW_GAIN * dt
+        gridOy += m.pitchRateRps * PITCH_GAIN * dt
 
         val wrapSpan = 2f * GRID_EXTENT
         if (gridOx > GRID_EXTENT) gridOx -= wrapSpan
@@ -186,7 +181,7 @@ class CueOverlayView(context: Context) : View(context) {
     }
 
     private fun updateSizeEnvelope(dt: Float) {
-        val target = max(0f, motionOutOfPlane) * SIZE_OUT_OF_PLANE_GAIN
+        val target = max(0f, frameMotion.outOfPlane) * SIZE_OUT_OF_PLANE_GAIN
         if (target > sizeEnvelope) sizeEnvelope = target
         sizeEnvelope *= exp(-dt / SIZE_RELEASE_SEC)
     }
