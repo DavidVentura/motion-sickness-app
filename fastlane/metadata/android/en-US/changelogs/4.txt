@@ -1,0 +1,7 @@
+- Add setting for dot color
+- Add setting for dot placement (edges/full)
+- Add pause
+- Add quick settings tile
+- Export actions so tasker can start/stop the app
+- Fix 120fps screen rate
+- Fix landscape mode
