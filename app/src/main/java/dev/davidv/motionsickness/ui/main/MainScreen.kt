@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,11 +46,24 @@ import dev.davidv.motionsickness.motion.MotionCuesService
 import dev.davidv.motionsickness.motion.MotionSensorKind
 import dev.davidv.motionsickness.motion.SensorLookup
 import dev.davidv.motionsickness.motion.findMotionSensors
+import dev.davidv.motionsickness.settings.CueSettings
+import dev.davidv.motionsickness.settings.DotColor
 import dev.davidv.motionsickness.theme.MyApplicationTheme
 
 @Composable
 fun MainScreen(
+    viewModel: MainScreenViewModel,
     onItemClick: (NavKey) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    MainScreenContent(settings = settings, onUpdateSettings = viewModel::update, modifier = modifier)
+}
+
+@Composable
+private fun MainScreenContent(
+    settings: CueSettings?,
+    onUpdateSettings: ((CueSettings) -> CueSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -130,7 +146,42 @@ fun MainScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.main_stop)) }
         }
+
+        if (settings != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.settings_dot_color), style = MaterialTheme.typography.titleSmall)
+            ChoiceRow(
+                options = DotColor.entries,
+                selected = settings.dotColor,
+                label = { stringResource(dotColorLabel(it)) },
+                onSelect = { color -> onUpdateSettings { it.copy(dotColor = color) } },
+            )
+        }
     }
+}
+
+@Composable
+private fun <T> ChoiceRow(
+    options: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(label(option)) }
+        }
+    }
+}
+
+private fun dotColorLabel(color: DotColor): Int = when (color) {
+    DotColor.White -> R.string.dot_color_white
+    DotColor.Black -> R.string.dot_color_black
+    DotColor.Both -> R.string.dot_color_both
 }
 
 private fun sensorName(kind: MotionSensorKind): String = when (kind) {
@@ -148,5 +199,5 @@ private fun hasNotificationPermission(context: android.content.Context): Boolean
 @Preview(showBackground = true)
 @Composable
 fun MainScreenPreview() {
-    MyApplicationTheme { MainScreen(onItemClick = {}) }
+    MyApplicationTheme { MainScreenContent(settings = CueSettings.DEFAULT, onUpdateSettings = {}) }
 }

@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import dev.davidv.motionsickness.MainActivity
+import dev.davidv.motionsickness.MotionApp
 import dev.davidv.motionsickness.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,9 +78,11 @@ class MotionCuesService : Service() {
         attachOverlay()
         val estimator = motionEstimator ?: MotionEstimator(sensorManager, sensors).also { motionEstimator = it }
         estimator.start()
+        val view = overlayView ?: error("overlay not attached")
         collectJob?.cancel()
         collectJob = scope.launch {
-            estimator.motion.collectLatest { overlayView?.setMotion(it) }
+            launch { estimator.motion.collectLatest { view.setMotion(it) } }
+            launch { (application as MotionApp).settings.settings.collect { view.dotColor = it.dotColor } }
         }
         _isRunning.value = true
         return START_STICKY

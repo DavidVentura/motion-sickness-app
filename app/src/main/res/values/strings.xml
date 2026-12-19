@@ -14,4 +14,9 @@
     <string name="main_start">Start cues</string>
     <string name="main_stop">Stop cues</string>
     <string name="main_missing_sensors">This device lacks sensors required for motion cues: %1$s</string>
+
+    <string name="settings_dot_color">Dot color</string>
+    <string name="dot_color_white">White</string>
+    <string name="dot_color_black">Black</string>
+    <string name="dot_color_both">Both</string>
 </resources>

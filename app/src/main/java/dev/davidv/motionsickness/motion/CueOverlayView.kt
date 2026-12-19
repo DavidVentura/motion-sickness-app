@@ -4,10 +4,16 @@
 package dev.davidv.motionsickness.motion
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.view.Choreographer
 import android.view.View
+import dev.davidv.motionsickness.settings.DotColor
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -65,12 +71,23 @@ class CueOverlayView(context: Context) : View(context) {
     private var lastFrameNs = 0L
     private var running = false
 
-    private val paint = Paint().apply {
+    @Volatile var dotColor: DotColor = DotColor.White
+
+    // Opaque on purpose: the window alpha (0.79, required for touch pass-through) already
+    // dims everything, and any paint alpha on top of that makes the dots too faint.
+    private val lightPaint = Paint().apply {
         isAntiAlias = true
-        color = 0xFFFFFFFF.toInt()
-        alpha = 217 // 0.85 * 255
+        color = Color.WHITE
         style = Paint.Style.FILL
     }
+    private val darkPaint = Paint().apply {
+        isAntiAlias = true
+        color = Color.BLACK
+        style = Paint.Style.FILL
+    }
+    private val haloPaint = Paint().apply { isFilterBitmap = true }
+    private val haloBitmap = renderHalo()
+    private val haloRect = RectF()
 
     init {
         setBackgroundColor(0)
@@ -149,7 +166,16 @@ class CueOverlayView(context: Context) : View(context) {
                 if (focus <= 0.01f) continue
                 radius *= focus
             }
-            canvas.drawCircle(px, py, radius, paint)
+            when (dotColor) {
+                DotColor.White -> canvas.drawCircle(px, py, radius, lightPaint)
+                DotColor.Black -> canvas.drawCircle(px, py, radius, darkPaint)
+                DotColor.Both -> {
+                    val haloRadius = radius * HALO_SCALE
+                    haloRect.set(px - haloRadius, py - haloRadius, px + haloRadius, py + haloRadius)
+                    canvas.drawBitmap(haloBitmap, null, haloRect, haloPaint)
+                    canvas.drawCircle(px, py, radius, lightPaint)
+                }
+            }
         }
     }
 
@@ -231,6 +257,29 @@ class CueOverlayView(context: Context) : View(context) {
         // 0=center 1=corner) dots are invisible; above FOCUS_OUTER they're full size.
         private const val FOCUS_INNER = 0.25f
         private const val FOCUS_OUTER = 0.9f
+
+        // Halo outer radius relative to the dot radius, and the halo's peak opacity at the dot edge.
+        private const val HALO_SCALE = 1.8f
+        private const val HALO_ALPHA = 0.6f
+        private const val HALO_BITMAP_PX = 64
+
+        private fun renderHalo(): Bitmap {
+            val bitmap = Bitmap.createBitmap(HALO_BITMAP_PX, HALO_BITMAP_PX, Bitmap.Config.ARGB_8888)
+            val half = HALO_BITMAP_PX / 2f
+            val dark = Color.argb(HALO_ALPHA, 0f, 0f, 0f)
+            val coreEdge = 1f / HALO_SCALE
+            val paint = Paint().apply {
+                isAntiAlias = true
+                shader = RadialGradient(
+                    half, half, half,
+                    intArrayOf(dark, dark, Color.TRANSPARENT),
+                    floatArrayOf(0f, coreEdge, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            Canvas(bitmap).drawCircle(half, half, half, paint)
+            return bitmap
+        }
 
         private fun wrap(v: Float, ext: Float, span: Float): Float {
             var r = (v + ext) % span
