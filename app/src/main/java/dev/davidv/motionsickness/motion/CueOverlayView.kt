@@ -67,6 +67,8 @@ class CueOverlayView(context: Context) : View(context) {
     private var gridOx = 0f
     private var gridOy = 0f
     private var sizeEnvelope = 0f
+    private val yawBacklash = Backlash(ROTATION_SLACK_RAD)
+    private val pitchBacklash = Backlash(ROTATION_SLACK_RAD)
 
     private var lastFrameNs = 0L
     private var running = false
@@ -196,8 +198,8 @@ class CueOverlayView(context: Context) : View(context) {
 
         // Rotation scrolls the grid directly — sustained rotation → sustained flow,
         // stop rotating → flow stops.
-        gridOx += m.yawRateRps * YAW_GAIN * dt
-        gridOy += m.pitchRateRps * PITCH_GAIN * dt
+        gridOx += yawBacklash.step(m.yawRateRps * dt) * YAW_GAIN
+        gridOy += pitchBacklash.step(m.pitchRateRps * dt) * PITCH_GAIN
 
         val wrapSpan = 2f * GRID_EXTENT
         if (gridOx > GRID_EXTENT) gridOx -= wrapSpan
@@ -248,6 +250,8 @@ class CueOverlayView(context: Context) : View(context) {
         private const val YAW_GAIN = 1.5f
         private const val PITCH_GAIN = 1.5f
         private const val DOT_SIZE_PX = 8f
+        // Rotation (radians) absorbed before the grid starts following; filters hand shake.
+        private const val ROTATION_SLACK_RAD = 0.035f
 
         private const val SIZE_OUT_OF_PLANE_GAIN = 1.2f
         private const val SIZE_RELEASE_SEC = 0.9f
