@@ -182,7 +182,6 @@ private fun MainScreenContent(
                 label = { stringResource(modeLabel(it)) },
                 onSelect = { mode -> onUpdateSettings { it.copy(mode = mode) } },
             )
-            Text(stringResource(R.string.mode_edges_hint), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
