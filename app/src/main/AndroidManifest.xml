@@ -32,6 +32,22 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ControlActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="dev.davidv.motionsickness.action.START" />
+                <action android:name="dev.davidv.motionsickness.action.STOP" />
+                <action android:name="dev.davidv.motionsickness.action.TOGGLE" />
+                <action android:name="dev.davidv.motionsickness.action.PAUSE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".motion.MotionTileService"
             android:exported="true"
