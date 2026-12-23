@@ -1,0 +1,34 @@
+<!-- SPDX-FileCopyrightText: 2026 David Ventura -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="app_name">نشانه‌های حرکتی</string>
+
+    <string name="motion_cues_channel_name">لایهٔ رویی نشانه‌های حرکتی</string>
+    <string name="motion_cues_notification_title">نشانه‌های حرکتی فعال است</string>
+    <string name="motion_cues_notification_text">در حال رسم نقطه‌های حرکتی روی سایر برنامه‌ها</string>
+    <string name="motion_cues_notification_stop">توقف</string>
+    <string name="motion_cues_notification_pause">توقف موقت</string>
+    <string name="motion_cues_notification_resume">ادامه</string>
+    <string name="motion_cues_notification_text_paused">متوقف شد. برای نمایش دوبارهٔ نقطه‌ها، روی «ادامه» ضربه بزنید</string>
+
+    <string name="main_title">نشانه‌های حرکتی خودرو</string>
+    <string name="main_subtitle">با نمایش نقطه‌هایی که همراه با حرکت خودرو جابه‌جا می‌شوند، بیماری حرکت را کاهش می‌دهد.</string>
+    <string name="main_grant_overlay">اعطای مجوز نمایش روی برنامه‌ها</string>
+    <string name="main_start">شروع نشانه‌ها</string>
+    <string name="main_stop">توقف نشانه‌ها</string>
+    <string name="main_pause">توقف موقت</string>
+    <string name="main_resume">ادامه</string>
+    <string name="main_missing_sensors">این دستگاه حسگرهای لازم برای نشانه‌های حرکتی را ندارد: %1$s</string>
+
+    <string name="settings_dot_color">رنگ نقطه</string>
+    <string name="dot_color_white">سفید</string>
+    <string name="dot_color_black">مشکی</string>
+    <string name="dot_color_both">هر دو</string>
+    <string name="settings_mode">محل قرارگیری</string>
+    <string name="mode_focus">تمرکز</string>
+    <string name="mode_edges">لبه‌ها</string>
+    <string name="mode_uniform">کامل</string>
+
+    <string name="tile_label">نشانه‌های حرکتی</string>
+    <string name="tile_paused">متوقف شده</string>
+</resources>
