@@ -9,8 +9,9 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
-import android.view.Choreographer
+import android.os.Message
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
@@ -42,8 +43,8 @@ fun overlayWindowRects(mode: CueMode, screen: ScreenSize): List<WindowRect> {
 }
 
 /**
- * Owns the overlay windows and the per-frame loop: steps the shared [CueField] once per frame
- * and lets every window draw its part of it. Must be used from the main thread.
+ * Owns the overlay windows and the [CueRenderer] that draws into them. Must be used from the main
+ * thread.
  */
 class CueOverlay(private val context: Context) {
 
@@ -51,92 +52,126 @@ class CueOverlay(private val context: Context) {
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
 
-    private val field = CueField(context.resources.displayMetrics.density)
-    private val dots = DotLayout(CueField.PARTICLE_COUNT)
-    private val painter = DotPainter()
-    private var views: List<CueOverlayView> = emptyList()
+    /**
+     * The windows and the thread they live on. Views are laid out on their thread's vsync, so a
+     * fresh thread per set gives it a working vsync even if the main thread stopped getting any.
+     */
+    private class WindowSet(val thread: HandlerThread, val panes: List<OverlayPane>)
+
+    private val inputs = RenderInputs()
+    private var windows: WindowSet? = null
+    private var renderer: CueRenderer? = null
 
     private var mode = CueMode.Focus
     private var screen = readScreenSize()
-    // The overlay rotates with the display, so the device-frame motion has to be re-expressed in
-    // the display's frame every frame.
-    private var rotation = DisplayRotation.fromSurfaceRotation(display.rotation)
-    private var deviceMotion = MotionVector.ZERO
-
     private var shown = false
-    private var lastFrameNs = 0L
+    private var suspended = false
 
     fun setMotion(m: MotionVector) {
-        deviceMotion = m
+        inputs.motion = m
     }
 
     fun setDotColor(color: DotColor) {
-        painter.dotColor = color
+        inputs.dotColor = color
     }
 
     fun setMode(newMode: CueMode) {
         if (newMode == mode) return
         mode = newMode
-        if (shown) rebuildWindows()
+        if (shown) rebuild()
     }
 
     fun show() {
         if (shown) return
         shown = true
-        screen = readScreenSize()
-        rotation = DisplayRotation.fromSurfaceRotation(display.rotation)
-        rebuildWindows()
+        suspended = false
+        inputs.motion = MotionVector.ZERO
+        readDisplay()
+        rebuild()
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        lastFrameNs = 0L
-        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     fun hide() {
         if (!shown) return
         shown = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
         displayManager.unregisterDisplayListener(displayListener)
+        stopRenderer()
         removeWindows()
     }
 
-    private val frameCallback: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!shown) return
-            val dt = if (lastFrameNs == 0L) 1f / 60f
-                     else ((frameTimeNanos - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.1f)
-            lastFrameNs = frameTimeNanos
-            field.step(deviceMotion.inDisplayFrame(rotation), dt)
-            field.layout(screen, mode, dots)
-            views.forEach { it.invalidate() }
-            Choreographer.getInstance().postFrameCallback(this)
-        }
+    /** Screen went off: stop drawing but keep the windows, creating new ones may stall later. */
+    fun suspend() {
+        suspended = true
+        stopRenderer()
+    }
+
+    fun resume() {
+        if (!shown) return
+        suspended = false
+        inputs.motion = MotionVector.ZERO
+        val old = screen
+        readDisplay()
+        if (screen != old) rebuild() else startRenderer()
+    }
+
+    private fun rebuild() {
+        stopRenderer()
+        removeWindows()
+        addWindows()
+        if (!suspended) startRenderer()
+    }
+
+    private fun startRenderer() {
+        stopRenderer()
+        val panes = windows?.panes ?: return
+        renderer = CueRenderer(inputs, panes, screen, mode, context.resources.displayMetrics.density)
+    }
+
+    private fun stopRenderer() {
+        renderer?.stop()
+        renderer = null
+    }
+
+    private fun readDisplay() {
+        screen = readScreenSize()
+        // The overlay rotates with the display, so the device-frame motion has to be re-expressed
+        // in the display's frame.
+        inputs.rotation = DisplayRotation.fromSurfaceRotation(display.rotation)
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY) return
-            rotation = DisplayRotation.fromSurfaceRotation(display.rotation)
-            val newScreen = readScreenSize()
-            if (newScreen == screen) return
-            screen = newScreen
-            rebuildWindows()
+            val old = screen
+            readDisplay()
+            if (screen != old) rebuild()
         }
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
     }
 
-    private fun rebuildWindows() {
-        removeWindows()
-        views = overlayWindowRects(mode, screen).map { rect ->
-            val view = CueOverlayView(context, dots, painter)
-            windowManager.addView(view, windowParams(rect))
-            view
+    private fun addWindows() {
+        val rects = overlayWindowRects(mode, screen)
+        val panes = rects.map { OverlayPane(context) }
+        val thread = HandlerThread("cue-windows").apply { start() }
+        Handler(thread.looper).post {
+            panes.forEachIndexed { i, pane -> pane.attach(windowManager, windowParams(rects[i])) }
         }
+        windows = WindowSet(thread, panes)
     }
 
     private fun removeWindows() {
-        views.forEach { windowManager.removeView(it) }
-        views = emptyList()
+        val old = windows ?: return
+        windows = null
+        // Views may only be removed on the thread that added them.
+        val handler = Handler(old.thread.looper)
+        val removal = Message.obtain(handler) {
+            old.panes.forEach { it.detach(windowManager) }
+            old.thread.quitSafely()
+        }
+        // A layout still waiting for vsync holds back ordinary messages, asynchronous ones pass.
+        removal.isAsynchronous = true
+        handler.sendMessage(removal)
     }
 
     // Real size: the overlay covers system bars too. WindowMetrics would need a visual context.
