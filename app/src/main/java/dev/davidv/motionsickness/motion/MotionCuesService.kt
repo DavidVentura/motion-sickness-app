@@ -8,14 +8,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import dev.davidv.motionsickness.MainActivity
 import dev.davidv.motionsickness.MotionApp
 import dev.davidv.motionsickness.R
@@ -45,12 +48,39 @@ class MotionCuesService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var motionJob: Job? = null
 
+    // Nothing to see while the screen is off, so release the sensors and stop drawing. The windows
+    // stay: some devices stop delivering vsync afterwards, and new windows need it to appear.
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (_state.value != CuesState.Running) return
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    motionEstimator?.stop()
+                    overlay.suspend()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    overlay.resume()
+                    motionEstimator?.start()
+                }
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         overlay = CueOverlay(this)
         sensorManager = getSystemService(SensorManager::class.java)
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         scope.launch {
             (application as MotionApp).settings.settings.collect {
                 overlay.setDotColor(it.dotColor)
@@ -115,6 +145,7 @@ class MotionCuesService : Service() {
 
     override fun onDestroy() {
         _state.value = CuesState.Stopped
+        unregisterReceiver(screenReceiver)
         scope.cancel()
         motionEstimator?.stop()
         overlay.hide()

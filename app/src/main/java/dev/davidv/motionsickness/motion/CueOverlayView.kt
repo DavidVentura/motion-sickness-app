@@ -3,6 +3,7 @@
 
 package dev.davidv.motionsickness.motion
 
+import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,10 +12,13 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.View
+import android.view.WindowManager
 import dev.davidv.motionsickness.settings.DotColor
 
-/** Paints shared by every overlay window. */
+/** Paints shared by every overlay window. Used by one render thread at a time. */
 class DotPainter {
     var dotColor: DotColor = DotColor.White
 
@@ -77,50 +81,79 @@ class DotPainter {
 }
 
 /**
- * One overlay window's worth of the dot field, rendered with a hardware-accelerated `Canvas`.
- * Draws the dots of the shared [DotLayout] (screen coordinates) that fall inside this window.
+ * One overlay window whose surface [CueRenderer] draws into from its own thread, so it keeps
+ * updating even when the system stops driving the view hierarchy.
  *
- * Drawing through the View hierarchy (rather than a SurfaceView/GLSurfaceView) matters for more
- * than aesthetics: on Android 12+, only pixels that go through the window's compositor are
- * dimmed by `WindowManager.LayoutParams.alpha`. A SurfaceView renders into a separate
- * SurfaceFlinger layer at 100% opacity regardless of window alpha, so the OS still flags
- * touches as obscured and blocks them from reaching the app below. Canvas-drawn pixels are
- * part of the window and are dimmed correctly, which is what lets the touch-through trick
- * work.
+ * It takes over the window's own surface instead of adding a SurfaceView: that would be a second
+ * layer over the same area, and Android blocks touches to other apps below it no matter how
+ * transparent the window is.
  */
-class CueOverlayView(
-    context: Context,
-    private val dots: DotLayout,
-    private val painter: DotPainter,
-) : View(context) {
+class OverlayPane(private val context: Context) : SurfaceHolder.Callback2 {
 
+    // Window thread only.
+    private var decor: View? = null
     private val screenLocation = IntArray(2)
 
-    init {
-        setBackgroundColor(0)
-        isClickable = false
-        isFocusable = false
+    private val lock = Any()
+    private var surface: Surface? = null
+    private var left = 0
+    private var top = 0
+
+    /** Call on the window thread. */
+    fun attach(windowManager: WindowManager, params: WindowManager.LayoutParams) {
+        // Only a Window can hand over its surface. The dialog merely provides one and is never shown.
+        val window = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar).window ?: return
+        window.takeSurface(this)
+        val view = window.decorView
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateLocation() }
+        decor = view
+        windowManager.addView(view, params)
     }
 
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        // The system may shift the window (insets, cutouts), so trust where it actually ended up.
-        getLocationOnScreen(screenLocation)
+    /** Call on the window thread. */
+    fun detach(windowManager: WindowManager) {
+        // Not isAttachedToWindow: that only turns true with the first vsync-driven layout.
+        decor?.let { if (it.parent != null) windowManager.removeViewImmediate(it) }
+        decor = null
+        synchronized(lock) { surface = null }
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val left = screenLocation[0].toFloat()
-        val top = screenLocation[1].toFloat()
-        val right = left + width
-        val bottom = top + height
-        val reach = painter.reachFactor
-        canvas.translate(-left, -top)
-        for (i in 0 until dots.count) {
-            val x = dots.x[i]
-            val y = dots.y[i]
-            val r = dots.radius[i] * reach
-            if (x + r < left || x - r > right || y + r < top || y - r > bottom) continue
-            painter.draw(canvas, x, y, dots.radius[i])
+    // The system may shift the window (insets, cutouts), so trust where it actually ended up.
+    private fun updateLocation() {
+        decor?.getLocationOnScreen(screenLocation)
+        synchronized(lock) {
+            left = screenLocation[0]
+            top = screenLocation[1]
+        }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {}
+
+    override fun surfaceRedrawNeeded(holder: SurfaceHolder) {}
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        updateLocation()
+        synchronized(lock) { surface = holder.surface }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        // Waits for a draw in progress; the surface must not be touched after this returns.
+        synchronized(lock) { surface = null }
+    }
+
+    /** Call on the render thread. Does nothing while there is no surface. */
+    fun draw(dots: DotLayout, painter: DotPainter) {
+        synchronized(lock) {
+            val s = surface?.takeIf { it.isValid } ?: return
+            // The surface can still be torn down underneath us; the next frame simply tries again.
+            runCatching {
+                val canvas = s.lockHardwareCanvas()
+                try {
+                    drawDots(canvas, left, top, dots, painter)
+                } finally {
+                    s.unlockCanvasAndPost(canvas)
+                }
+            }
         }
     }
 }
